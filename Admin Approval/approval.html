@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TindahanPro — Account Approval Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <link rel="stylesheet" href="approval.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen p-4 sm:p-8">
+  <div class="max-w-4xl mx-auto space-y-6 approval-shell">
+    <!-- Top bar: back link + export/import controls -->
+    <header class="approval-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">Account Approval Center</h1>
+        <p id="storeSubtitle" class="text-xs text-slate-500 mt-0.5">Review pending sign-up requests before granting store access.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="index.html" class="approval-btn approval-btn--ghost">Back to Store</a>
+        <button type="button" onclick="exportApprovalRequests()" class="approval-btn approval-btn--ghost">Export JSON</button>
+        <label class="approval-btn approval-btn--primary">
+          Import JSON
+          <input type="file" accept="application/json" class="hidden" onchange="importApprovalRequestsFile(this.files[0])" />
+        </label>
+      </div>
+    </header>
+
+    <!-- Session warning: shown when no owner/manager session is in sessionStorage -->
+    <section id="gateNotice" class="hidden bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 text-xs text-amber-900 dark:text-amber-200">
+      <strong>Owner/Manager check:</strong> No active owner/manager session was found in <code>sessionStorage</code>. You can still import a queue JSON file to review requests offline, or sign in on <a href="index.html" class="underline font-bold">index.html</a> first.
+    </section>
+
+    <!-- Pending requests: approve/deny rows render into #pendingList -->
+    <section class="approval-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Pending Requests</h2>
+        <span id="pendingCount" class="status-pill status-pill--pending">0</span>
+      </div>
+      <div id="pendingList" class="space-y-3"></div>
+    </section>
+
+    <!-- Decision log: approved/denied history renders into #historyList -->
+    <section class="approval-card p-5 space-y-3">
+      <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Recent Decisions</h2>
+      <div id="historyList" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></div>
+    </section>
+  </div>
+
+  <!-- Toast anchor: temporary feedback messages appear here -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-xs sm:max-w-sm w-full pointer-events-none"></div>
+
+  <script src="approval.js"></script>
+</body>
+</html>
