@@ -42,6 +42,11 @@ function getEmptyDatabase() {
       }
     },
     users: [],
+    pendingUsers: [],
+    approvalHistory: [],
+    registrationHistory: [],
+    loginAttempts: {},
+    securityAlerts: [],
     categories: [],
     suppliers: [],
     products: [],
@@ -64,6 +69,18 @@ let posCategoryFilter = 'all';
 let posSearchQuery = '';
 let productFilters = { search: '', category: 'all' };
 
+function updateLocalPresence() {
+  if (!currentUser) return;
+  const key = 'tindahanpro_presence_v1';
+  let presence = {};
+  try { presence = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) {}
+  presence[currentUser.id] = { lastSeen: Date.now(), name: currentUser.name, role: currentUser.role };
+  localStorage.setItem(key, JSON.stringify(presence));
+}
+window.addEventListener('storage', (event) => { if (event.key === 'tindahanpro_presence_v1' && activePage === 'users') renderView(false); });
+setInterval(updateLocalPresence, 15000);
+
+
 function loadDatabase() {
   try {
     const raw = localStorage.getItem(DB_KEY);
@@ -76,6 +93,12 @@ function loadDatabase() {
     return {
       ...getEmptyDatabase(),
       ...parsed,
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      pendingUsers: Array.isArray(parsed.pendingUsers) ? parsed.pendingUsers : [],
+      approvalHistory: Array.isArray(parsed.approvalHistory) ? parsed.approvalHistory : [],
+      registrationHistory: Array.isArray(parsed.registrationHistory) ? parsed.registrationHistory : [],
+      loginAttempts: parsed.loginAttempts && typeof parsed.loginAttempts === 'object' ? parsed.loginAttempts : {},
+      securityAlerts: Array.isArray(parsed.securityAlerts) ? parsed.securityAlerts : [],
       settings: { ...getEmptyDatabase().settings, ...(parsed.settings || {}) }
     };
   } catch (err) {
@@ -273,6 +296,8 @@ function setAuthMode(mode) {
   const tabSignup = document.getElementById('tabSignupBtn');
   const nameGroup = document.getElementById('signupNameGroup');
   const confirmGroup = document.getElementById('signupConfirmGroup');
+  const roleGroup = document.getElementById('signupRoleGroup');
+  const isFirstAccount = db.users.length === 0 && db.pendingUsers.length === 0;
   const submitBtn = document.getElementById('authSubmitBtn');
   const switchHint = document.getElementById('authSwitchHint');
   const errEl = document.getElementById('loginErrorMsg');
@@ -287,8 +312,9 @@ function setAuthMode(mode) {
     if (tabLogin) tabLogin.className = inactiveCls;
     if (nameGroup) nameGroup.classList.remove('hidden');
     if (confirmGroup) confirmGroup.classList.remove('hidden');
+    if (roleGroup) roleGroup.classList.toggle('hidden', isFirstAccount);
     if (submitBtn) {
-      submitBtn.innerHTML = db.users.length === 0
+      submitBtn.innerHTML = db.users.length === 0 && db.pendingUsers.length === 0
         ? `<i data-lucide="user-plus" class="w-4 h-4"></i> Create Owner Account`
         : `<i data-lucide="user-plus" class="w-4 h-4"></i> Create Account`;
     }
@@ -300,6 +326,7 @@ function setAuthMode(mode) {
     if (tabSignup) tabSignup.className = inactiveCls;
     if (nameGroup) nameGroup.classList.add('hidden');
     if (confirmGroup) confirmGroup.classList.add('hidden');
+    if (roleGroup) roleGroup.classList.add('hidden');
     if (submitBtn) submitBtn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4"></i> Sign In`;
     if (switchHint) {
       switchHint.innerHTML = `Don't have an account? <button type="button" onclick="setAuthMode('signup')" class="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">Create one</button>`;
@@ -316,6 +343,26 @@ function toggleLoginPasswordVisibility() {
   const isHidden = input.type === 'password';
   input.type = isHidden ? 'text' : 'password';
   if (label) label.textContent = isHidden ? 'Hide Password' : 'Show Password';
+}
+
+function recordAuthAttempt(email, success) {
+  const key = String(email || '').trim().toLowerCase();
+  const now = Date.now();
+  db.loginAttempts = db.loginAttempts || {};
+  const entry = db.loginAttempts[key] || { email:key, count:0, lockedUntil:0, lastAttemptAt:null };
+  if (success) {
+    db.loginAttempts[key] = { email:key, count:0, lockedUntil:0, lastAttemptAt:new Date(now).toISOString() };
+    return;
+  }
+  entry.count += 1; entry.lastAttemptAt = new Date(now).toISOString();
+  if (entry.count >= 5) {
+    entry.lockedUntil = now + 15 * 60 * 1000;
+    db.securityAlerts = db.securityAlerts || [];
+    db.securityAlerts.unshift({ id:'sec_'+now, severity:'high', message:`Account temporarily locked after ${entry.count} failed login attempts: ${key}`, meta:{email:key,lockedUntil:new Date(entry.lockedUntil).toISOString()}, resolved:false, timestamp:new Date(now).toISOString() });
+    entry.count = 0;
+  }
+  db.loginAttempts[key] = entry;
+  db.auditLogs.unshift({ id:'al_'+now, user:'System', role:'system', action:'Failed Login', details:`Failed login attempt for ${key}`, timestamp:new Date(now).toISOString() });
 }
 
 function triggerInvalidLoginFeedback(msg = 'Invalid email/username or password.') {
@@ -386,35 +433,60 @@ if (loginFormEl) {
         return;
       }
 
-      const isFirstUser = db.users.length === 0;
+      const isFirstUser = db.users.length === 0 && db.pendingUsers.length === 0;
+      const applicantName = fullName || (userInput.includes('@') ? userInput.split('@')[0] : userInput);
+      if (!isFirstUser) {
+        if (db.pendingUsers.some(u => String(u.email).toLowerCase() === userInput.toLowerCase())) {
+          triggerInvalidLoginFeedback('A request for this email is already pending.');
+          return;
+        }
+        db.pendingUsers.unshift({
+          id: 'req_' + Date.now(),
+          name: applicantName,
+          email: userInput.toLowerCase(),
+          password: passInput,
+          role: document.getElementById('signupRole')?.value === 'admin' ? 'admin' : 'cashier',
+          createdAt: new Date().toISOString(),
+          status: 'pending'
+        });
+        db.notifications.unshift({ id: 'n_' + Date.now(), type: 'approval', title: 'New account request', message: `${applicantName} requested an ${document.getElementById('signupRole')?.value === 'admin' ? 'admin' : 'cashier'} account.`, date: new Date().toISOString(), read: false });
+        saveDatabase();
+        document.getElementById('loginForm').reset();
+        setAuthMode('login');
+        triggerInvalidLoginFeedback('Request submitted. An Owner/Admin must approve your account before sign-in.');
+        return;
+      }
       const newUser = {
         id: 'u_' + Date.now(),
-        name: fullName || (userInput.includes('@') ? userInput.split('@')[0] : userInput),
+        name: applicantName,
         email: userInput.toLowerCase(),
         password: passInput,
-        role: isFirstUser ? 'owner' : 'cashier',
-        active: true
+        role: 'owner',
+        active: true,
+        permissions: { manageAdmins:true, manageCashiers:true, approveRequests:true, viewLogs:true, viewReports:true, manageSettings:true, viewAlerts:true, processSales:true }
       };
-
       db.users.push(newUser);
-      if (isFirstUser) db.settings.ownerPin = passInput;
+      db.settings.ownerPin = passInput;
       currentUser = newUser;
       sessionStorage.setItem(SESSION_KEY, newUser.id);
-      logAudit('Account Created', `Registered ${newUser.role}: ${newUser.email}`);
+      logAudit('Account Created', `Registered owner: ${newUser.email}`);
       saveDatabase();
-
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('appShell').classList.remove('hidden');
-      if (!canAccess(activePage)) activePage = ROLE_PERMISSIONS[currentUser.role][0];
-
-      showLoadingTransition(isFirstUser ? 'Setting up your store...' : `Welcome, ${newUser.name}...`, 450, () => {
+      activePage = 'dashboard';
+      showLoadingTransition('Setting up your store...', 450, () => {
         renderSidebar();
         renderView(true);
-        showToast(isFirstUser ? 'Owner account created! Welcome.' : 'Account created! Signed in.');
+        showToast('Owner account created! Welcome.');
       });
       return;
     }
 
+    const lockEntry = db.loginAttempts?.[String(userInput).trim().toLowerCase()];
+    if (lockEntry?.lockedUntil && lockEntry.lockedUntil > Date.now()) {
+      triggerInvalidLoginFeedback('Too many failed attempts. Account temporarily locked for 15 minutes.');
+      return;
+    }
     const found = db.users.find(u =>
       u.active &&
       (u.email.toLowerCase() === userInput.toLowerCase() || u.name.toLowerCase() === userInput.toLowerCase()) &&
@@ -422,17 +494,25 @@ if (loginFormEl) {
     );
 
     if (!found) {
-      triggerInvalidLoginFeedback('Invalid email/username or password. Try again.');
+      recordAuthAttempt(userInput, false);
+      saveDatabase();
+      const attempt = db.loginAttempts[String(userInput).trim().toLowerCase()];
+      if (attempt?.lockedUntil && attempt.lockedUntil > Date.now()) {
+        triggerInvalidLoginFeedback('Too many failed attempts. Account temporarily locked for 15 minutes.');
+      } else {
+        triggerInvalidLoginFeedback('Invalid email/username or password. Try again.');
+      }
       return;
     }
-
+    recordAuthAttempt(userInput, true);
     currentUser = found;
+    updateLocalPresence();
     sessionStorage.setItem(SESSION_KEY, found.id);
     logAudit('User Login', `Signed in as ${found.name} (${found.role})`);
     saveDatabase();
     document.getElementById('loginScreen').classList.add('hidden');
     document.getElementById('appShell').classList.remove('hidden');
-    if (!canAccess(activePage)) activePage = ROLE_PERMISSIONS[currentUser.role][0];
+    activePage = currentUser.role === 'cashier' ? 'pos' : 'dashboard';
 
     showLoadingTransition(`Welcome back, ${found.name}...`, 400, () => {
       renderSidebar();
@@ -442,6 +522,7 @@ if (loginFormEl) {
 }
 
 function logoutUser() {
+  if (currentUser) { try { const p=JSON.parse(localStorage.getItem('tindahanpro_presence_v1')||'{}'); delete p[currentUser.id]; localStorage.setItem('tindahanpro_presence_v1',JSON.stringify(p)); } catch (_) {} }
   currentUser = null;
   sessionStorage.removeItem(SESSION_KEY);
   document.getElementById('loginUser').value = '';
@@ -542,6 +623,7 @@ function savePrivacyPrefsFromModal() {
 ============================================================================ */
 const ROLE_PERMISSIONS = {
   owner: ['dashboard', 'pos', 'products', 'categories', 'inventory', 'suppliers', 'expenses', 'reports', 'notifications', 'users', 'settings'],
+  admin: ['dashboard', 'pos', 'products', 'categories', 'inventory', 'suppliers', 'expenses', 'reports', 'notifications'],
   manager: ['dashboard', 'pos', 'products', 'categories', 'inventory', 'suppliers', 'expenses', 'reports', 'notifications'],
   cashier: ['pos', 'products', 'inventory', 'notifications']
 };
@@ -587,6 +669,17 @@ function renderSidebar() {
       </button>
     `;
   }).join('');
+
+  if (currentUser && currentUser.role === 'owner') {
+    nav.insertAdjacentHTML('beforeend', `
+      <div class="px-3.5 pt-5 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Administration</div>
+      <a href="adminManagement.html" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"><i data-lucide="shield-check" class="w-4 h-4"></i><span>Admin Management</span></a>
+      <a href="cashierManagement.html" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"><i data-lucide="users" class="w-4 h-4"></i><span>Cashier Management</span></a>
+      <a href="activityLogs.html" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"><i data-lucide="clipboard-list" class="w-4 h-4"></i><span>Activity Logs</span></a>
+      <a href="permissions.html" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"><i data-lucide="key-round" class="w-4 h-4"></i><span>Permissions</span></a>
+      <a href="securityAlerts.html" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70"><i data-lucide="shield-alert" class="w-4 h-4"></i><span>Security Alerts</span></a>
+    `);
+  }
 
   document.querySelectorAll('.bnav-btn').forEach(btn => {
     if (btn.getAttribute('data-bnav') === activePage) btn.classList.add('bnav-active');
@@ -672,6 +765,34 @@ if (globalSearchInput && globalSearchDropdown) {
    VIEWS
 ============================================================================ */
 function renderDashboard(container, withAnimation = true) {
+  if (currentUser?.role === 'admin') {
+    const today = new Date().toISOString().slice(0, 10);
+    const pending = currentUser.role === 'owner' ? db.pendingUsers.length : 0;
+    const lowStockCount = db.products.filter(p => Number(p.stock) > 0 && Number(p.stock) <= Number(p.minStock)).length;
+    const outCount = db.products.filter(p => Number(p.stock) === 0).length;
+    const salesTodayCount = db.sales.filter(s => String(s.date || '').startsWith(today)).length;
+    container.innerHTML = `
+      <div class="space-y-5 ${withAnimation ? 'transition-page' : ''}">
+        <div><p class="text-xs font-bold uppercase tracking-wider text-indigo-600">Administration</p><h1 class="text-2xl font-extrabold tracking-tight mt-1">Admin Control Center</h1><p class="text-sm text-slate-500 mt-1">Welcome, ${escapeHtml(currentUser.name)}. Manage daily store operations and staff activity.</p></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800"><p class="text-xs text-slate-500">Pending approvals</p><p class="text-3xl font-extrabold mt-2">${pending}</p><button onclick="switchPage('dashboard'); document.getElementById('adminApprovalPanel')?.scrollIntoView({behavior:'smooth'})" class="text-xs text-indigo-600 font-semibold mt-2">Review requests</button></div>
+          <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800"><p class="text-xs text-slate-500">Products</p><p class="text-3xl font-extrabold mt-2">${db.products.length}</p></div>
+          <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800"><p class="text-xs text-slate-500">Low stock items</p><p class="text-3xl font-extrabold mt-2">${lowStockCount}</p><p class="text-xs text-rose-500 mt-1">${outCount} out of stock</p></div>
+          <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800"><p class="text-xs text-slate-500">Sales transactions today</p><p class="text-3xl font-extrabold mt-2">${salesTodayCount}</p></div>
+        </div>
+        <section id="adminApprovalPanel" class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800"><div class="flex items-center justify-between gap-3 mb-3"><div><h2 class="font-bold">Account approvals</h2><p class="text-xs text-slate-500">Review new Admin and Cashier account requests.</p></div><span class="text-xs font-bold rounded-lg bg-amber-100 text-amber-800 px-2.5 py-1">${pending} pending</span></div>
+          ${pending ? db.pendingUsers.slice(0,6).map(r => `<div class="flex items-center justify-between gap-3 py-3 border-t border-slate-100 dark:border-slate-800"><div class="min-w-0"><p class="text-sm font-semibold truncate">${escapeHtml(r.name)}</p><p class="text-xs text-slate-500">${escapeHtml(r.email)} · ${escapeHtml(r.role || 'cashier')}</p></div><div class="flex gap-2"><button onclick="reviewSignupRequest('${escapeHtml(r.id)}','approve')" class="text-xs font-bold text-emerald-600">Approve</button><button onclick="reviewSignupRequest('${escapeHtml(r.id)}','deny')" class="text-xs font-bold text-rose-600">Deny</button></div></div>`).join('') : '<p class="text-xs text-slate-400 py-4">No pending account requests.</p>'}
+        </section>
+        <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          
+          <a href="activityLogs.html" class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400"><p class="font-bold text-sm">Activity Logs</p><p class="text-xs text-slate-500 mt-1">Monitor recent staff activity.</p></a>
+          <a href="permissions.html" class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400"><p class="font-bold text-sm">Permissions</p><p class="text-xs text-slate-500 mt-1">Review role access.</p></a>
+          <a href="securityAlerts.html" class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400"><p class="font-bold text-sm">Security Alerts</p><p class="text-xs text-slate-500 mt-1">Review security notifications.</p></a>
+          <button onclick="switchPage('reports')" class="text-left bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400"><p class="font-bold text-sm">Analytics</p><p class="text-xs text-slate-500 mt-1">View store performance reports.</p></button>
+        </section>
+      </div>`;
+    return;
+  }
   const todayStr = new Date().toISOString().split('T')[0];
   const monthStr = todayStr.slice(0, 7);
 
@@ -709,6 +830,29 @@ function renderDashboard(container, withAnimation = true) {
           <button onclick="switchPage('pos')" class="btn-press px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Open POS</button>
         </div>
       </div>
+
+      ${['owner','admin'].includes(currentUser?.role) ? `
+      <section class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 class="font-bold text-sm sm:text-base">Account Approval Requests</h2><p class="text-xs text-slate-500">Review new staff/admin registrations before they can sign in.</p></div>
+          <span class="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">${db.pendingUsers.length} Pending</span>
+        </div>
+        ${db.pendingUsers.length ? `<div class="space-y-2">${db.pendingUsers.slice(0,5).map(r => `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70">
+            <div><div class="text-sm font-bold">${escapeHtml(r.name || 'Unnamed applicant')}</div><div class="text-xs text-slate-500">${escapeHtml(r.email || '')} · Requested ${escapeHtml(r.role || 'cashier')}</div><div class="text-[11px] text-slate-400">${fmtDateTime(r.createdAt)}</div></div>
+            <div class="flex gap-2"><button onclick="reviewSignupRequest('${escapeHtml(r.id)}','approve')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve</button><button onclick="reviewSignupRequest('${escapeHtml(r.id)}','deny')" class="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold">Deny</button></div>
+          </div>`).join('')}</div>` : `<div class="approval-empty text-center py-5 text-xs text-slate-400">No pending account requests.</div>`}
+      </section>
+      <section class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+        <div><h2 class="font-bold text-sm">Administration & Security</h2><p class="text-xs text-slate-500">Manage accounts, permissions, activity and security alerts.</p></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <a href="adminManagement.html" class="p-3 rounded-xl border hover:border-indigo-400 text-xs font-semibold">Admin Management</a>
+          <a href="cashierManagement.html" class="p-3 rounded-xl border hover:border-indigo-400 text-xs font-semibold">Cashier Management</a>
+          <a href="activityLogs.html" class="p-3 rounded-xl border hover:border-indigo-400 text-xs font-semibold">Activity Logs</a>
+          <a href="permissions.html" class="p-3 rounded-xl border hover:border-indigo-400 text-xs font-semibold">Role Permissions</a>
+          <a href="securityAlerts.html" class="p-3 rounded-xl border hover:border-indigo-400 text-xs font-semibold">Security Alerts</a>
+        </div>
+      </section>` : ''}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         <div class="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 transition-all hover:shadow-md">
@@ -815,6 +959,53 @@ function renderDashboard(container, withAnimation = true) {
       ` : ''}
     </div>
   `;
+}
+
+function reviewSignupRequest(requestId, decision) {
+  if (!currentUser || currentUser.role !== 'owner') {
+    showToast('Only the Owner can review account requests.', 'error'); return;
+  }
+  const idx = db.pendingUsers.findIndex(r => r.id === requestId);
+  if (idx < 0) { showToast('Request not found. Refreshing list.', 'warning'); renderView(false); return; }
+  const req = db.pendingUsers[idx];
+  if (decision === 'approve') {
+    const exists = db.users.some(u => String(u.email).toLowerCase() === String(req.email).toLowerCase());
+    if (exists) { showToast('An account with this email already exists.', 'error'); return; }
+    db.users.push({
+      id: 'u_' + Date.now(), name: req.name, email: req.email, password: req.password,
+      role: req.role === 'admin' ? 'admin' : 'cashier', active: true,
+      permissions: defaultRolePermissions(req.role === 'admin' ? 'admin' : 'cashier'),
+      createdAt: new Date().toISOString(), createdBy: currentUser.id
+    });
+  }
+  db.approvalHistory.unshift({
+    id: req.id, name: req.name, email: req.email, role: req.role || 'cashier',
+    status: decision === 'approve' ? 'approved' : 'denied',
+    reviewedBy: currentUser.name, reviewedAt: new Date().toISOString()
+  });
+  db.pendingUsers.splice(idx, 1);
+  db.auditLogs.unshift({
+    id: 'al_' + Date.now(), user: currentUser.name, role: currentUser.role,
+    action: decision === 'approve' ? 'Approve Account Request' : 'Deny Account Request',
+    details: `${req.email}`, timestamp: new Date().toISOString()
+  });
+  db.notifications.unshift({
+    id: 'n_' + Date.now(), type: 'approval', title: `Account request ${decision === 'approve' ? 'approved' : 'denied'}`,
+    message: `${req.email} was ${decision === 'approve' ? 'approved' : 'denied'} by ${currentUser.name}.`,
+    date: new Date().toISOString(), read: false
+  });
+  saveDatabase(); renderView(false);
+  showToast(`Account request ${decision === 'approve' ? 'approved' : 'denied'}.`);
+}
+
+function defaultRolePermissions(role) {
+  const all = {
+    dashboard: role !== 'cashier', pos: true, products: true, categories: role !== 'cashier',
+    inventory: true, suppliers: role !== 'cashier', expenses: role === 'owner' || role === 'admin',
+    reports: role === 'owner' || role === 'admin', notifications: true, users: role === 'owner' || role === 'admin',
+    settings: role === 'owner'
+  };
+  return all;
 }
 
 function renderPOS(container, withAnimation = true) {
@@ -1163,6 +1354,28 @@ function renderInventory(container, withAnimation = true) {
   container.innerHTML = `
     <div class="space-y-5 ${withAnimation ? 'transition-page' : ''}">
       <div class="flex items-center justify-between"><h1 class="text-xl sm:text-2xl font-extrabold">Inventory Logs</h1><button onclick="openStockModal()" class="btn-press px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Adjust Stock</button></div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
+          <h2 class="font-bold text-sm mb-3">Last 7 Days Sales</h2>
+          ${(() => {
+            const days = Array.from({length:7}, (_,i) => { const d = new Date(); d.setDate(d.getDate() - (6-i)); const key = d.toISOString().slice(0,10); return { key, label: d.toLocaleDateString('en-PH',{weekday:'short'}), total: db.sales.filter(s => String(s.date || '').slice(0,10) === key).reduce((sum,s)=>sum+Number(s.total||0),0) }; });
+            const max = Math.max(1, ...days.map(d=>d.total));
+            return `<div class="space-y-3">${days.map(d=>`<div class="grid grid-cols-[2.5rem_1fr_auto] gap-2 items-center text-xs"><span class="text-slate-500">${d.label}</span><div class="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-indigo-600 rounded-full" style="width:${Math.round(d.total/max*100)}%"></div></div><strong>${fmtMoney(d.total)}</strong></div>`).join('')}</div>`;
+          })()}
+        </section>
+        <section class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
+          <h2 class="font-bold text-sm mb-3">Sales & Margin Summary</h2>
+          <div class="space-y-3 text-xs">
+            <div class="flex justify-between"><span>Transactions</span><strong>${db.sales.length}</strong></div>
+            <div class="flex justify-between"><span>Average transaction</span><strong>${fmtMoney(db.sales.length ? revenue/db.sales.length : 0)}</strong></div>
+            <div class="flex justify-between"><span>Gross margin</span><strong>${revenue ? ((revenue-cogs)/revenue*100).toFixed(1) : '0.0'}%</strong></div>
+            <div class="flex justify-between"><span>Net margin</span><strong>${revenue ? (net/revenue*100).toFixed(1) : '0.0'}%</strong></div>
+            <div class="flex justify-between"><span>Products in catalog</span><strong>${db.products.length}</strong></div>
+            <div class="flex justify-between"><span>Low / out of stock</span><strong>${db.products.filter(x=>Number(x.stock)>0 && Number(x.stock)<=Number(x.minStock||0)).length} / ${db.products.filter(x=>Number(x.stock)<=0).length}</strong></div>
+          </div>
+        </section>
+      </div>
+
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="bg-slate-50 dark:bg-slate-800/60 uppercase text-slate-500"><tr><th class="px-4 py-3">Date</th><th class="px-4 py-3">Product</th><th class="px-4 py-3">Type</th><th class="px-4 py-3 text-right">Qty</th><th class="px-4 py-3">Reason</th></tr></thead>
@@ -1321,19 +1534,36 @@ function renderNotifications(container, withAnimation = true) {
 }
 
 function renderUsers(container, withAnimation = true) {
-  container.innerHTML = `
-    <div class="space-y-5 ${withAnimation ? 'transition-page' : ''}">
-      <div class="flex items-center justify-between"><h1 class="text-xl sm:text-2xl font-extrabold">Users & Staff</h1><button onclick="openAddStaffModal()" class="btn-press px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Add Staff</button></div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        ${db.users.map(u => `
-          <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
-            <div class="font-bold text-sm">${escapeHtml(u.name)} <span class="ml-2 px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-600 text-[10px] uppercase">${escapeHtml(u.role)}</span></div>
-            <div class="text-xs text-slate-500 mt-1">${escapeHtml(u.email)}</div>
-          </div>
-        `).join('')}
-      </div>
-    </div>
-  `;
+  if (currentUser?.role !== 'owner') { container.innerHTML = '<p class="text-sm text-rose-600">Owner access required.</p>'; return; }
+  let presence = {}; try { presence = JSON.parse(localStorage.getItem('tindahanpro_presence_v1') || '{}'); } catch (_) {}
+  const groups = [
+    ['Owner', db.users.filter(u => u.role === 'owner')],
+    ['Admins', db.users.filter(u => u.role === 'admin')],
+    ['Cashiers', db.users.filter(u => u.role === 'cashier')],
+    ['Disabled Accounts', db.users.filter(u => u.active === false)]
+  ];
+  container.innerHTML = `<div class="space-y-5 ${withAnimation ? 'transition-page' : ''}">
+    <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-xl sm:text-2xl font-extrabold">Staff & Account Management</h1><p class="text-xs text-slate-500 mt-1">Owner-only account controls. Staff peers do not see private account details.</p></div><button onclick="openAddStaffModal()" class="btn-press px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Add Staff</button></div>
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border p-4"><div class="font-bold text-sm">Your profile picture</div><p class="text-xs text-slate-500 mt-1">Staff can update their own picture from their profile. The picture is visible to store staff.</p><label class="inline-flex mt-3 px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer">Change my photo<input type="file" accept="image/*" class="hidden" onchange="updateOwnAvatar(this)"></label></div>
+    ${groups.map(([title, users]) => `<section class="space-y-3"><div class="flex items-center justify-between"><h2 class="font-bold text-base">${title}</h2><span class="text-xs text-slate-500">${users.length} account(s)</span></div><div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">${users.length ? users.map(u => { const online = !!(presence[u.id] && Date.now()-presence[u.id].lastSeen < 45000); const active = u.active !== false; return `<article class="bg-white dark:bg-slate-900 p-4 rounded-2xl border"><div class="flex items-center gap-3"><div class="relative w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center overflow-hidden">${u.avatar ? `<img src="${u.avatar}" class="w-full h-full object-cover" alt="Profile">` : `<span class="font-bold">${escapeHtml((u.name||'?').slice(0,1).toUpperCase())}</span>`}<span class="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${online?'bg-emerald-500':'bg-slate-400'}"></span></div><div class="min-w-0 flex-1"><div class="font-bold text-sm">${escapeHtml(u.name)}</div><div class="text-xs text-slate-500">${escapeHtml(u.role)} · ${online?'Online':'Offline'}</div></div><span class="text-[10px] font-bold ${active?'text-emerald-600':'text-rose-600'}">${active?'ACTIVE':'DISABLED'}</span></div><div class="text-xs text-slate-500 mt-3">Email: ${escapeHtml(u.email||'—')}</div><div class="flex flex-wrap gap-2 mt-3">${u.id !== currentUser.id ? `<button onclick="ownerSetAccountStatus('${escapeHtml(u.id)}',${!active})" class="px-3 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white">${active?'Disable':'Enable'}</button><button onclick="ownerDeleteAccount('${escapeHtml(u.id)}')" class="px-3 py-2 rounded-lg text-xs font-bold border border-rose-300 text-rose-600">Delete</button>` : '<span class="text-xs text-slate-400">Current account · protected</span>'}</div></article>`; }).join('') : '<p class="text-xs text-slate-400">No accounts in this category.</p>'}</div></section>`).join('')}
+    <p class="text-xs text-slate-500">Online indicators currently use a same-browser heartbeat. For accurate status across different computers, connect a shared Node.js backend and Socket.IO.</p>
+  </div>`;
+}
+
+function updateOwnAvatar(input) {
+  const file = input.files?.[0]; if (!file || !currentUser) return;
+  if (!file.type.startsWith('image/') || file.size > 1024*1024) { showToast('Choose an image under 1 MB.', 'error'); input.value=''; return; }
+  const reader = new FileReader(); reader.onload = () => { const user=db.users.find(u=>u.id===currentUser.id); if(!user)return; user.avatar=reader.result; logAudit('Profile Photo Updated', `Updated own profile photo (${user.role})`); saveDatabase(); renderView(false); showToast('Profile photo updated.'); }; reader.readAsDataURL(file);
+}
+
+function ownerSetAccountStatus(id, active) {
+  if (currentUser?.role !== 'owner') { showToast('Only the Owner can change account status.', 'error'); return; }
+  try { const manager=new AdminManagement(); manager.setAccountActive(id, active); db=loadDatabase(); currentUser=db.users.find(u=>u.id===currentUser.id); renderView(false); showToast(`Account ${active?'enabled':'disabled'}.`); } catch(e) { showToast(e.message,'error'); }
+}
+function ownerDeleteAccount(id) {
+  if (currentUser?.role !== 'owner') { showToast('Only the Owner can delete accounts.', 'error'); return; }
+  if (!confirm('Permanently delete this account? Historical sales and audit records will be retained.')) return;
+  try { const manager=new AdminManagement(); manager.deleteAccount(id); db=loadDatabase(); currentUser=db.users.find(u=>u.id===currentUser.id); renderView(false); showToast('Account deleted.'); } catch(e) { showToast(e.message,'error'); }
 }
 
 function openAddStaffModal() {
@@ -1341,7 +1571,7 @@ function openAddStaffModal() {
     <form id="staffForm" class="space-y-4">
       <div><label class="block text-xs font-semibold mb-1">Full Name *</label><input id="stName" required class="w-full px-3.5 py-2 rounded-xl border bg-slate-50 dark:bg-slate-800 text-sm"></div>
       <div><label class="block text-xs font-semibold mb-1">Email *</label><input type="email" id="stEmail" required class="w-full px-3.5 py-2 rounded-xl border bg-slate-50 dark:bg-slate-800 text-sm"></div>
-      <div><label class="block text-xs font-semibold mb-1">Role</label><select id="stRole" class="w-full px-3.5 py-2 rounded-xl border bg-slate-50 dark:bg-slate-800 text-sm"><option value="cashier">Cashier</option><option value="manager">Manager</option><option value="owner">Owner</option></select></div>
+      <div><label class="block text-xs font-semibold mb-1">Role</label><select id="stRole" class="w-full px-3.5 py-2 rounded-xl border bg-slate-50 dark:bg-slate-800 text-sm"><option value="cashier">Cashier</option><option value="admin">Admin</option></select></div>
       <div>
         <div class="flex justify-between mb-1">
           <label class="block text-xs font-semibold">Password *</label>
@@ -1354,7 +1584,14 @@ function openAddStaffModal() {
   `, 'max-w-md');
   document.getElementById('staffForm').addEventListener('submit', (e) => {
     e.preventDefault();
-    db.users.push({ id: 'u_' + Date.now(), name: document.getElementById('stName').value.trim(), email: document.getElementById('stEmail').value.trim().toLowerCase(), role: document.getElementById('stRole').value, password: document.getElementById('stPass').value, active: true });
+    const email = document.getElementById('stEmail').value.trim().toLowerCase();
+    if (db.users.some(u => String(u.email).toLowerCase() === email) || db.pendingUsers.some(u => String(u.email).toLowerCase() === email)) {
+      showToast('That email already exists or is pending.', 'error'); return;
+    }
+    const role = document.getElementById('stRole').value;
+    if (role === 'admin' && currentUser?.role !== 'owner') { showToast('Only the Owner can create Admin accounts.', 'error'); return; }
+    db.users.push({ id: 'u_' + Date.now(), name: document.getElementById('stName').value.trim(), email, role, password: document.getElementById('stPass').value, active: true, permissions: defaultRolePermissions(role), createdAt: new Date().toISOString() });
+    db.auditLogs.unshift({ id:'al_'+Date.now(), user:currentUser.name, role:currentUser.role, action:'Create Staff Account', details:`Created ${role}: ${email}`, timestamp:new Date().toISOString() });
     saveDatabase(); hideSmoothModal(); renderView(true); showToast('Staff account created.');
   });
 }
@@ -1422,7 +1659,7 @@ function wipeAllStoreData() {
     const shell = document.getElementById('appShell');
     if (screen) screen.classList.add('hidden');
     if (shell) shell.classList.remove('hidden');
-    if (!canAccess(activePage)) activePage = ROLE_PERMISSIONS[currentUser.role][0];
+    activePage = currentUser.role === 'cashier' ? 'pos' : 'dashboard';
     renderSidebar();
     renderView(true);
   } else {

@@ -66,6 +66,15 @@
           <input type="text" id="signupName" placeholder="e.g. Juan Dela Cruz" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition">
         </div>
 
+        <div id="signupRoleGroup" class="hidden">
+          <label for="signupRole" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Account Role</label>
+          <select id="signupRole" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition">
+            <option value="cashier">Cashier — POS and daily sales</option>
+            <option value="admin">Admin — store operations and staff oversight</option>
+          </select>
+          <p class="text-[11px] text-slate-400 mt-1">The Owner/Admin must approve the account request before it can sign in.</p>
+        </div>
+
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Email or Username</label>
           <input type="text" id="loginUser" required placeholder="e.g. owner@store.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition">
@@ -151,6 +160,7 @@
             <div id="activeUserName" class="text-xs font-bold truncate">Owner</div>
             <div id="activeUserRole" class="text-[11px] text-slate-500 capitalize">owner</div>
           </div>
+          <label title="Change profile picture" class="cursor-pointer text-[10px] font-semibold text-indigo-600 hover:underline">Photo<input type="file" accept="image/*" class="hidden" onchange="updateOwnAvatar(this)"></label>
           <button onclick="logoutUser()" title="Log Out" class="btn-press p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50">
             <i data-lucide="log-out" class="w-4 h-4"></i>
           </button>
@@ -243,7 +253,8 @@
   <!-- PRINT RECEIPT AREA -->
   <div id="printReceiptArea" class="hidden"></div>
 
+  <!-- Load the account-management class before app.js uses it for Owner account controls. -->
+  <script src="admin-management.js"></script>
   <script src="app.js"></script>
-  <script src="approval.js"></script>
 </body>
 </html>

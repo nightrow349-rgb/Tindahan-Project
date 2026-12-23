@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" class="light">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TindahanPro — Role Permissions</title>
+  <script src="https://cdn.tailwindcss.com"></script><script>tailwind.config={darkMode:'class'};</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="permissions" class="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 sm:p-8">
+  <main class="max-w-6xl mx-auto space-y-5">
+    <header class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div><a href="index.html" class="text-xs text-indigo-600 font-bold">← Back to Store</a><h1 class="text-xl sm:text-2xl font-extrabold mt-2">Role Permissions</h1><p class="text-xs text-slate-500 mt-1">Control which modules each staff role can access.</p></div>
+      <div class="text-xs text-slate-500" id="actorLabel">Checking session…</div>
+    </header>
+    <nav class="flex flex-wrap gap-2 text-xs">
+      <a class="px-3 py-2 rounded-lg border bg-white dark:bg-slate-900" href="adminManagement.html">Admins</a>
+      <a class="px-3 py-2 rounded-lg border bg-white dark:bg-slate-900" href="cashierManagement.html">Cashiers</a>
+      <a class="px-3 py-2 rounded-lg border bg-white dark:bg-slate-900" href="activityLogs.html">Activity Logs</a>
+      <a class="px-3 py-2 rounded-lg border bg-white dark:bg-slate-900" href="permissions.html">Permissions</a>
+      <a class="px-3 py-2 rounded-lg border bg-white dark:bg-slate-900" href="securityAlerts.html">Security Alerts</a>
+    </nav>
+    <div id="notice" class="hidden rounded-xl bg-indigo-50 text-indigo-800 p-3 text-xs font-semibold"></div>
+    <section id="pageContent" class="space-y-3"><div class="p-6 text-sm text-slate-500">Loading…</div></section>
+  </main>
+  <script src="admin-management.js"></script>
+  <script src="management-pages.js"></script>
+</body></html>

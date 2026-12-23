@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TindahanPro — Approval Management Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <link rel="stylesheet" href="admin-approval.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen p-4 sm:p-8">
+  <div class="max-w-5xl mx-auto space-y-6 approval-shell">
+    <header class="approval-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">Approval Management Center</h1>
+        <p id="storeSubtitle" class="text-xs text-slate-500 mt-0.5">Owner, Admin, and Manager review queue for account, refund, void, discount, stock, price, expense, withdrawal, deletion, and PO requests.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="index.html" class="approval-btn approval-btn--ghost">Back to Store</a>
+        <button type="button" onclick="exportApprovalRequests()" class="approval-btn approval-btn--ghost">Export JSON</button>
+        <label class="approval-btn approval-btn--primary cursor-pointer">
+          Import JSON
+          <input type="file" accept="application/json" class="hidden" onchange="importApprovalRequestsFile(this.files[0]); this.value = '';" />
+        </label>
+      </div>
+    </header>
+
+    <section id="gateNotice" class="hidden bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+      <div><strong>Approver access required:</strong> Sign in as <strong>Owner</strong> (Username: <code>Jay</code>, PIN: <code>1234</code>), <strong>Admin</strong>, or <strong>Manager</strong> on <a href="index.html" class="underline font-bold">index.html</a> to approve or deny requests.</div>
+      <div class="text-[11px] opacity-90">Note: Only the <strong>Owner</strong> can approve or deny <strong>Admin Account Requests</strong>.</div>
+    </section>
+
+    <section class="approval-card p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+      <div class="flex flex-wrap gap-2">
+        <select id="approvalTypeFilter" onchange="renderApprovalCenter()" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold">
+          <option value="all">All Request Types (12)</option>
+          <option value="admin_account">Admin Account Requests (Owner Only)</option>
+          <option value="cashier_account">Cashier Account Requests</option>
+          <option value="refund">Refund Requests</option>
+          <option value="void">Transaction Void Requests</option>
+          <option value="discount">Discount Requests</option>
+          <option value="stock_adjustment">Stock Adjustment Requests</option>
+          <option value="price_change">Product Price Change Requests</option>
+          <option value="expense">Expense Requests</option>
+          <option value="cash_withdrawal">Cash Withdrawal Requests</option>
+          <option value="account_deletion">Account Deletion Requests</option>
+          <option value="purchase_order">Purchase Order Requests</option>
+          <option value="inventory_correction">Inventory Correction Requests</option>
+        </select>
+        <input id="approvalSearch" type="text" oninput="renderApprovalCenter()" placeholder="Search requester, username, reason..." class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs w-60" />
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span id="reviewerBadge" class="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">Reviewer: Guest</span>
+        <span class="status-pill status-pill--pending">Pending: <span id="pendingCount">0</span></span>
+      </div>
+    </section>
+
+    <section class="approval-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Pending Requests</h2>
+      </div>
+      <div id="pendingList" class="space-y-3"></div>
+    </section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="approval-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Approved Requests</h2>
+          <span id="approvedCount" class="status-pill status-pill--approved">0</span>
+        </div>
+        <div id="approvedHistoryList" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></div>
+      </div>
+      <div class="approval-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">Denied Requests</h2>
+          <span id="rejectedCount" class="status-pill status-pill--denied">0</span>
+        </div>
+        <div id="rejectedHistoryList" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></div>
+      </div>
+    </section>
+
+    <section class="approval-card p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500">Accounts & Status</h2>
+        <span id="accountsCount" class="status-pill status-pill--approved">0</span>
+      </div>
+      <div id="accountsList" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs"></div>
+    </section>
+  </div>
+
+  <div id="toastContainer" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-xs sm:max-w-sm w-full pointer-events-none"></div>
+
+  <script src="approval.js"></script>
+</body>
+</html>
